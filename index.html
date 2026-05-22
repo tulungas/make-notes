@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Make Handwritten Notes</title>
+    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@400;700&family=Dancing+Script:wght@400;700&family=Indie+Flower&family=Shadows+Into+Light&family=Zeyada&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+        :root {
+            --bg: #f8f9fa;
+            --header: #1a1a1a;
+            --accent: #007bff;
+            --danger: #dc3545;
+            --success: #28a745;
+        }
+
+        body {
+            margin: 0;
+            font-family: 'Segoe UI', sans-serif;
+            background: var(--bg);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        /* Loading Spinner Overlay */
+        #loader {
+            display: none;
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255,255,255,0.9);
+            z-index: 10000;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .spinner {
+            width: 50px; height: 50px;
+            border: 5px solid #f3f3f3;
+            border-top: 5px solid var(--accent);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        .toolbar {
+            width: 100%; background: var(--header); padding: 10px 15px;
+            display: flex; align-items: center; justify-content: space-between;
+            position: sticky; top: 0; z-index: 100; box-sizing: border-box;
+        }
+
+        button {
+            padding: 10px 16px; border: none; border-radius: 6px; cursor: pointer;
+            font-size: 14px; font-weight: 500; transition: 0.3s; display: flex; align-items: center; gap: 6px;
+        }
+
+        .btn-preview { background: var(--accent); color: white; }
+        .btn-tool-select { background: #333; color: white; width: 100%; justify-content: center; }
+        .btn-tool-select.active { background: var(--success); }
+        .settings-toggle { background: none; color: white; font-size: 24px; cursor: pointer; }
+
+        .menu-overlay {
+            position: fixed; top: 0; right: -320px; width: 300px; height: 100%;
+            background: white; box-shadow: -5px 0 15px rgba(0,0,0,0.1);
+            z-index: 1000; transition: 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            padding: 25px; box-sizing: border-box; overflow-y: auto;
+        }
+        .menu-overlay.open { right: 0; }
+        .menu-close { position: absolute; top: 15px; left: 15px; background: none; font-size: 20px; color: #333; cursor: pointer; }
+        .menu-section { margin-bottom: 20px; border-bottom: 1px solid #eee; padding-bottom: 15px; }
+        .menu-section h3 { margin-top: 0; font-size: 13px; color: #888; text-transform: uppercase; }
+
+        .menu-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .input-group { margin-bottom: 12px; }
+        .input-group label { display: block; margin-bottom: 5px; font-size: 13px; color: #444; }
+        
+        select, input[type="text"], input[type="range"] {
+            width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 4px; box-sizing: border-box;
+        }
+
+        .input-container { width: 95%; max-width: 800px; margin: 20px 0; }
+        textarea { width: 100%; height: 100px; padding: 15px; border-radius: 8px; border: 1px solid #ddd; font-size: 16px; box-sizing: border-box; }
+
+        #pages-container { display: flex; flex-direction: column; gap: 30px; padding-bottom: 50px; }
+        .page-wrapper {
+            position: relative; background: white; box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+            width: 95vw; max-width: 700px; aspect-ratio: 1 / 1.414;
+        }
+        canvas { width: 100%; height: 100%; display: block; touch-action: auto; }
+        .drawing-active canvas { touch-action: none; }
+        .backdrop { position: fixed; top:0; left:0; width:100%; height:100%; background: rgba(0,0,0,0.5); display:none; z-index: 999; }
+    </style>
+</head>
+<body>
+
+<div id="loader">
+    <div class="spinner"></div>
+    <p style="margin-top: 15px; font-weight: bold; color: #333;">Processing Notes...</p>
+</div>
+
+<div class="toolbar">
+    <button class="btn-preview" onclick="renderTextWithLoader()">👁️ Preview Notes</button>
+    <div class="settings-toggle" onclick="toggleMenu()">⚙️</div>
+</div>
+
+<div class="backdrop" id="backdrop" onclick="toggleMenu()"></div>
+<div class="menu-overlay" id="settingsMenu">
+    <button class="menu-close" onclick="toggleMenu()">✕</button>
+    <h2 style="margin: 20px 0 10px 0;">Settings</h2>
+
+    <div class="menu-section">
+        <h3>Drawing Tools</h3>
+        <div class="menu-grid" style="margin-bottom:10px">
+            <button id="btn-pen" class="btn-tool-select" onclick="toggleTool('pen'); toggleMenu();">🖊️ Pen</button>
+            <button id="btn-marker" class="btn-tool-select" onclick="toggleTool('marker'); toggleMenu();">🖍️ Marker</button>
+        </div>
+        <div class="input-group">
+            <label>Color & History</label>
+            <div style="display:flex; gap:5px;">
+                <input type="color" id="colorPicker" value="#000066" style="height:35px; width:60px; cursor:pointer">
+                <button onclick="undo()" style="flex:1">↩️</button>
+                <button onclick="redo()" style="flex:1">↪️</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="menu-section">
+        <h3>Typography</h3>
+        <div class="input-group">
+            <label>Font Style</label>
+            <select id="fontStyle">
+                <option value="'Caveat', cursive">Neat Handwriting</option>
+                <option value="'Dancing Script', cursive">Cursive Style</option>
+                <option value="'Indie Flower', cursive">Bold Script</option>
+                <option value="'Shadows Into Light', cursive">Clean Print</option>
+                <option value="'Zeyada', cursive">Quick Sketch</option>
+            </select>
+        </div>
+        <div class="input-group">
+            <label>Text Size: <span id="fontSizeLabel">40</span>px</label>
+            <input type="range" id="fontSlider" min="20" max="80" value="40" oninput="document.getElementById('fontSizeLabel').innerText = this.value">
+        </div>
+    </div>
+
+    <div class="menu-section">
+        <h3>Page Layout</h3>
+        <div class="input-group">
+            <label><input type="checkbox" id="showPageNum" onchange="renderTextWithLoader()"> Show Page Numbers</label>
+        </div>
+        <div class="input-group">
+            <label>Paper Style</label>
+            <select id="pageType" onchange="renderTextWithLoader(); toggleMenu();">
+                <option value="lined">Lined Paper</option>
+                <option value="blank">Blank Paper</option>
+                <option value="grid">Grid Paper</option>
+            </select>
+        </div>
+        <div class="menu-grid">
+            <button onclick="addPage(); toggleMenu();">➕ Add Page</button>
+            <button style="color:var(--danger)" onclick="clearAllPages(); toggleMenu();">🧹 Clear All Content</button>
+            <button style="color:var(--danger)" onclick="deleteLastPage(); toggleMenu();">🗑️ Delete Last Page</button>
+        </div>
+    </div>
+
+    <div class="menu-section">
+        <h3>Watermark</h3>
+        <input type="text" id="watermarkText" placeholder="Watermark text..." style="margin-bottom:8px">
+        <div class="input-group">
+            <label>WM Size: <span id="wmSizeLabel">80</span>px</label>
+            <input type="range" id="wmSlider" min="30" max="250" value="80" oninput="document.getElementById('wmSizeLabel').innerText = this.value">
+        </div>
+        <div class="menu-grid">
+            <select id="watermarkStyle">
+                <option value="diagonal">Diagonal</option>
+                <option value="horizontal">Horizontal</option>
+            </select>
+            <!-- Apply button calls the loader which cleans the ghost watermark -->
+            <button class="btn-preview" onclick="renderTextWithLoader(); toggleMenu();">Apply Watermark</button>
+        </div>
+    </div>
+
+    <button style="width:100%; background:var(--success); color:white; justify-content:center;" onclick="downloadPDF(); toggleMenu();">💾 Download PDF</button>
+</div>
+
+<div class="input-container">
+    <textarea id="inputText" placeholder="Type or paste your notes here..."></textarea>
+</div>
+
+<div id="pages-container"></div>
+
+<script>
+    const { jsPDF } = window.jspdf;
+    let pages = [];
+    let undoHistory = []; 
+    let redoStacks = [];
+    let currentTool = null; 
+    let isDrawing = false;
+    const CANVAS_WIDTH = 1200;
+    const CANVAS_HEIGHT = 1697;
+
+    function toggleMenu() {
+        const menu = document.getElementById('settingsMenu');
+        const backdrop = document.getElementById('backdrop');
+        menu.classList.toggle('open');
+        backdrop.style.display = menu.classList.contains('open') ? 'block' : 'none';
+    }
+
+    function addPage() {
+        const container = document.getElementById("pages-container");
+        const wrapper = document.createElement("div");
+        wrapper.className = "page-wrapper";
+        const canvas = document.createElement("canvas");
+        canvas.width = CANVAS_WIDTH; canvas.height = CANVAS_HEIGHT;
+        wrapper.appendChild(canvas);
+        container.appendChild(wrapper);
+        setupCanvasEvents(canvas, pages.length);
+        pages.push(canvas);
+        undoHistory.push([]);
+        redoStacks.push([]);
+        drawBackground(canvas, pages.length - 1);
+        saveState(pages.length - 1);
+        return canvas;
+    }
+
+    function drawBackground(canvas, index) {
+        const ctx = canvas.getContext("2d");
+        const type = document.getElementById("pageType").value;
+        const showNum = document.getElementById("showPageNum").checked;
+        const wmText = document.getElementById("watermarkText").value;
+        const wmStyle = document.getElementById("watermarkStyle").value;
+        const wmSize = document.getElementById("wmSlider").value;
+
+        ctx.fillStyle = "white";
+        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+        if (wmText) {
+            ctx.save();
+            ctx.fillStyle = "rgba(220, 220, 220, 0.35)";
+            ctx.font = `bold ${wmSize}px Arial`;
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            if (wmStyle === "diagonal") {
+                ctx.translate(CANVAS_WIDTH/2, CANVAS_HEIGHT/2);
+                ctx.rotate(-Math.PI / 4);
+                ctx.fillText(wmText, 0, 0);
+            } else {
+                ctx.fillText(wmText, CANVAS_WIDTH/2, CANVAS_HEIGHT/2);
+            }
+            ctx.restore();
+        }
+
+        if (type === "lined") {
+            ctx.strokeStyle = "#d0e0ff"; ctx.lineWidth = 2;
+            for (let y = 150; y < CANVAS_HEIGHT - 100; y += 45) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(CANVAS_WIDTH, y); ctx.stroke();
+            }
+            ctx.strokeStyle = "#ffcccc"; ctx.lineWidth = 4;
+            ctx.beginPath(); ctx.moveTo(120, 0); ctx.lineTo(120, CANVAS_HEIGHT); ctx.stroke();
+        } else if (type === "grid") {
+            ctx.strokeStyle = "#f0f0f0"; ctx.lineWidth = 1;
+            for(let x=0; x<CANVAS_WIDTH; x+=35) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,CANVAS_HEIGHT); ctx.stroke(); }
+            for(let y=0; y<CANVAS_HEIGHT; y+=35) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(CANVAS_WIDTH,y); ctx.stroke(); }
+        }
+
+        if (showNum) {
+            ctx.fillStyle = "#aaa"; ctx.font = "30px Arial";
+            ctx.fillText("Page " + (index + 1), CANVAS_WIDTH - 150, 60);
+        }
+    }
+
+    function toggleTool(tool) {
+        currentTool = (currentTool === tool) ? null : tool;
+        document.body.classList.toggle("drawing-active", !!currentTool);
+        document.getElementById("btn-pen").classList.toggle("active", currentTool === 'pen');
+        document.getElementById("btn-marker").classList.toggle("active", currentTool === 'marker');
+    }
+
+    function renderTextWithLoader() {
+        const text = document.getElementById("inputText").value.trim();
+        document.getElementById("loader").style.display = "flex";
+        
+        setTimeout(() => {
+            renderText();
+            document.getElementById("loader").style.display = "none";
+        }, 150);
+    }
+
+    function renderText() {
+        const text = document.getElementById("inputText").value.trim();
+        
+        // Ghost Watermark Fix: Wipe every page completely before re-rendering
+        pages.forEach((canvas, i) => drawBackground(canvas, i));
+
+        if (!text) return;
+
+        let pageIdx = 0;
+        let ctx = pages[pageIdx].getContext("2d");
+        const fontSize = parseInt(document.getElementById("fontSlider").value);
+        const fontStyle = document.getElementById("fontStyle").value;
+        ctx.fillStyle = document.getElementById("colorPicker").value;
+        ctx.font = `${fontSize}px ${fontStyle}`;
+
+        const xStart = 140, maxWidth = CANVAS_WIDTH - 200, lineHeight = fontSize + 10, yLimit = CANVAS_HEIGHT - 120;
+        let y = 195; 
+
+        text.split('\n').forEach(para => {
+            let line = '';
+            for (let char of para) {
+                if (ctx.measureText(line + char).width > maxWidth) {
+                    ctx.fillText(line, xStart, y);
+                    line = char; y += lineHeight;
+                    if (y > yLimit) {
+                        pageIdx++; if (!pages[pageIdx]) addPage();
+                        ctx = pages[pageIdx].getContext("2d");
+                        ctx.fillStyle = document.getElementById("colorPicker").value;
+                        ctx.font = `${fontSize}px ${fontStyle}`;
+                        y = 195;
+                    }
+                } else line += char;
+            }
+            ctx.fillText(line, xStart, y); y += lineHeight;
+            if (y > yLimit) {
+                pageIdx++; if (!pages[pageIdx]) addPage();
+                ctx = pages[pageIdx].getContext("2d");
+                ctx.fillStyle = document.getElementById("colorPicker").value;
+                ctx.font = `${fontSize}px ${fontStyle}`;
+                y = 195;
+            }
+        });
+        pages.forEach((_, i) => saveState(i));
+    }
+
+    function saveState(index) {
+        undoHistory[index].push(pages[index].toDataURL());
+        if (undoHistory[index].length > 25) undoHistory[index].shift();
+        redoStacks[index] = [];
+    }
+
+    function undo() {
+        pages.forEach((canvas, i) => {
+            if (undoHistory[i].length > 1) {
+                redoStacks[i].push(undoHistory[i].pop());
+                const img = new Image();
+                img.src = undoHistory[i][undoHistory[i].length - 1];
+                img.onload = () => {
+                    const ctx = canvas.getContext("2d");
+                    ctx.clearRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT);
+                    ctx.drawImage(img, 0, 0);
+                };
+            }
+        });
+    }
+
+    function redo() {
+        pages.forEach((canvas, i) => {
+            if (redoStacks[i].length > 0) {
+                const state = redoStacks[i].pop();
+                undoHistory[i].push(state);
+                const img = new Image();
+                img.src = state;
+                img.onload = () => {
+                    const ctx = canvas.getContext("2d");
+                    ctx.clearRect(0,0,CANVAS_WIDTH,CANVAS_HEIGHT);
+                    ctx.drawImage(img, 0, 0);
+                };
+            }
+        });
+    }
+
+    function setupCanvasEvents(canvas, index) {
+        const ctx = canvas.getContext("2d");
+        const getCoords = (e) => {
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            return { x: (clientX - rect.left) * (CANVAS_WIDTH / rect.width), y: (clientY - rect.top) * (CANVAS_HEIGHT / rect.height) };
+        };
+
+        const start = (e) => {
+            if (!currentTool) return;
+            isDrawing = true;
+            const coords = getCoords(e);
+            ctx.beginPath(); ctx.moveTo(coords.x, coords.y);
+            e.preventDefault();
+        };
+
+        const move = (e) => {
+            if (!isDrawing || !currentTool) return;
+            const coords = getCoords(e);
+            ctx.lineWidth = currentTool === "pen" ? 3 : 35;
+            ctx.strokeStyle = currentTool === "pen" ? document.getElementById("colorPicker").value : "rgba(255, 255, 0, 0.05)";
+            ctx.globalCompositeOperation = currentTool === "pen" ? "source-over" : "multiply";
+            ctx.lineCap = "round"; ctx.lineTo(coords.x, coords.y); ctx.stroke();
+            e.preventDefault();
+        };
+
+        const stop = () => { if(isDrawing) { isDrawing = false; saveState(index); } };
+
+        canvas.addEventListener("mousedown", start);
+        canvas.addEventListener("mousemove", move);
+        window.addEventListener("mouseup", stop);
+        canvas.addEventListener("touchstart", start, {passive: false});
+        canvas.addEventListener("touchmove", move, {passive: false});
+        canvas.addEventListener("touchend", stop);
+    }
+
+    function clearAllPages() {
+        if (confirm("Clear all pages?")) {
+            pages.forEach((canvas, i) => { drawBackground(canvas, i); undoHistory[i] = []; redoStacks[i] = []; saveState(i); });
+        }
+    }
+
+    function deleteLastPage() {
+        if (pages.length > 1) {
+            document.getElementById("pages-container").removeChild(document.getElementById("pages-container").lastChild);
+            pages.pop(); undoHistory.pop(); redoStacks.pop();
+        }
+    }
+
+    function downloadPDF() {
+        const pdf = new jsPDF("p", "pt", "a4");
+        pages.forEach((canvas, i) => {
+            if (i > 0) pdf.addPage();
+            pdf.addImage(canvas.toDataURL("image/jpeg", 0.7), "JPEG", 0, 0, 595, 842);
+        });
+        pdf.save("notes.pdf");
+    }
+
+    window.onload = () => addPage();
+</script>
+
+</body>
+</html>
